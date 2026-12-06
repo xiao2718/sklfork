@@ -117,7 +117,7 @@ void LegitBackstab(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd)
 
 	for (int i = 0; i < nPlayerCount; i++)
 	{
-		CTFPlayer* pPlayer = reinterpret_cast<CTFPlayer*>(players);
+		CTFPlayer *pPlayer = players[i];
 
 		if (!pPlayer || !pPlayer->IsPlayer() || pPlayer->IsDormant() || !pPlayer->IsPlayerAlive())
 			continue;
@@ -169,7 +169,7 @@ void RageBackstab(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd, boo
 
 	for (int i = 0; i < nPlayerCount; i++)
 	{
-		CTFPlayer* pPlayer = reinterpret_cast<CTFPlayer*>(players);
+		CTFPlayer *pPlayer = players[i];
 
 		if (!pPlayer || !pPlayer->IsPlayer() || pPlayer->IsDormant() || !pPlayer->IsPlayerAlive())
 			continue;
