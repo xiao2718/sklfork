@@ -8,6 +8,7 @@
 #include "../features/playerlist/playerlist.h"
 #include "../features/hookmanager/hookmanager.hpp"
 #include "../features/nopush/nopush.h"
+#include "../features/prediction/prediction.h"
 #include "../features/visuals/thirdperson/thirdperson.h"
 
 using FrameStageNotifyFn = void (*)(CHLClient* rdi, int stage);
@@ -42,6 +43,7 @@ INIT_VTABLE_HOOK(FrameStageNotify, void, (CHLClient* rdi, int stage), interfaces
 	case FRAME_NET_UPDATE_END:
 	{
 		CEntities::Update();
+		features::prediction.StoreHistory();
 		features::backtrack.Store();
 		features::spectators.OnFrameStageNotify();
 		features::spyalert.OnFrameStageNotify();

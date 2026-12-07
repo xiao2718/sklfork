@@ -83,7 +83,7 @@ public:
 	bool GetRecords(CTFPlayer *pEntity, std::vector<LagCompRecord> &out);
 	bool GetReal(CTFPlayer *pEntity, LagCompRecord &out);
 
-	std::optional<LagCompRecord> GetDrawingRecord();
+	const LagCompRecord *GetDrawingRecord();
 	bool IsDrawing();
 
 private:

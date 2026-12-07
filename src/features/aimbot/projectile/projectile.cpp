@@ -5,6 +5,7 @@
 #include "../../../sdk/imgui_utils/imgui_utils.h"
 
 #include "../../logs/logs.h"
+#include "../../backtrack/backtrack.h"
 #include "../../prediction/prediction.h"
 #include "../../../sdk/definitions/vphysics_interface.h"
 
@@ -70,6 +71,39 @@ bool CAimbotProjectile::SolveBallisticArc(Vector &outAngle, const Vector p0, con
 	return true;
 }
 
+// Flugzeit vom Abschusspunkt bis vecTo (bei Bogen über die horizontale Geschwindigkeit)
+bool CAimbotProjectile::GetFlightTime(const Vector &vecFrom, const Vector &vecTo, float flSpeed, float flGravity, float &flOut)
+{
+	if (flSpeed <= 0.0f)
+		return false;
+
+	const Vector diff = vecTo - vecFrom;
+
+	if (flGravity <= 0.0f)
+	{
+		flOut = diff.Length() / flSpeed;
+		return true;
+	}
+
+	const float dx = diff.Length2D();
+	if (dx < 1.0f)
+	{
+		flOut = std::fabs(diff.z) / flSpeed;
+		return true;
+	}
+
+	Vector angle;
+	if (!SolveBallisticArc(angle, vecFrom, vecTo, flSpeed, flGravity))
+		return false;
+
+	const float horizontal = flSpeed * std::cos(DEG2RAD(angle.x));
+	if (horizontal <= 1.0f)
+		return false;
+
+	flOut = dx / horizontal;
+	return true;
+}
+
 // Yes, I know this isn't predicting right
 bool CAimbotProjectile::CheckTrajectory(CBaseEntity *pTarget, const Vector vecStartPos, const Vector vecTargetPos,
 					const Vector vecAngle, const ProjectileInfo_t &prjInfo, float flGravity)
@@ -122,11 +156,24 @@ bool CAimbotProjectile::CheckTrajectory(CBaseEntity *pTarget, const Vector vecSt
 
 void CAimbotProjectile::Reset()
 {
-	if (!m_vecPath.empty())
-		m_vecPath.clear();
+	m_vecPath.clear();
+	m_pTarget = nullptr;
+	m_flTimeToTarget = 0.0f;
+}
 
-	if (m_pTarget != nullptr)
-		m_pTarget = nullptr;
+void CAimbotProjectile::ClearDrawState()
+{
+	std::lock_guard<std::mutex> lock(m_drawMutex);
+	m_drawPath.clear();
+	m_drawTarget = nullptr;
+}
+
+void CAimbotProjectile::PublishDrawState()
+{
+	std::lock_guard<std::mutex> lock(m_drawMutex);
+	m_drawTarget = m_pTarget;
+	m_drawAimPos = m_vecAimPos;
+	m_drawPath   = m_vecPath;
 }
 
 std::vector<PotentialTarget> CAimbotProjectile::GetBestTargets(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
@@ -178,17 +225,12 @@ std::vector<PotentialTarget> CAimbotProjectile::GetBestTargets(CTFPlayer *pLocal
 void CAimbotProjectile::RunMain(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
 {
 	Reset();
+	FindTarget(pLocal, pWeapon);
+	PublishDrawState(); // auch ohne Ziel, damit Indikator/Pfad verschwinden
+}
 
-	#if 0
-	if (m_pPhysEnv == nullptr)
-	{
-		m_pPhysEnv = interfaces::Physics->CreateEnvironment();
-		m_pPhysEnv->SetGravity(Vec3(0, 0, -800));
-		m_pPhysEnv->SetAirDensity(2.0f);
-		m_pPhysEnv->ResetSimulationClock();
-	}
-	#endif
-
+void CAimbotProjectile::FindTarget(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
+{
 	if (!config::aimbot::key.Get().IsEnabled())
 		return;
 
@@ -205,62 +247,106 @@ void CAimbotProjectile::RunMain(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
 		return;
 
 	ProjectileInfo_t prjInfo{};
-	if (!pWeapon->GetProjectileInfo(prjInfo))
+	if (!pWeapon->GetProjectileInfo(prjInfo) || prjInfo.speed <= 0.0f)
+		return;
+
+	const float flMaxSimTime = config::aimbot::max_sim_time.Get();
+	if (flMaxSimTime <= 0.0f)
 		return;
 
 	auto vTargets = GetBestTargets(pLocal, pWeapon);
 	if (vTargets.empty())
 		return;
 
-	Vec3 vecEyePos;// = pLocal->GetEyePos();
+	// eigene Augenposition einen Tick voraus (dann geht der Schuss tatsächlich raus)
+	Vec3 vecEyePos = pLocal->GetEyePos();
 	{
 		std::vector<Vec3> vPath;
 		features::prediction.BeginPrediction(pLocal, TICKS_TO_TIME(1));
-		features::prediction.Simulate(vPath);
+		if (features::prediction.Simulate(vPath) && !vPath.empty())
+			vecEyePos = vPath.back() + pLocal->m_vecViewOffset();
 		features::prediction.EndPrediction();
-
-		vecEyePos = vPath.back() + pLocal->m_vecViewOffset();
 	}
 
-	float flPrimeTime = pWeapon->GetWeaponID() == TF_WEAPON_PIPEBOMBLAUNCHER ? 0.7f : 0;
+	// prjInfo.gravity ist der Faktor des Projektils, die Beschleunigung ist gravity * sv_gravity
+	// (Source: GetActualGravity() in physics_main_shared.cpp)
+	const float flGravity	= prjInfo.simple_trace ? 0.0f : sv_gravity->GetFloat() * prjInfo.gravity;
+	const float flPrimeTime = pWeapon->GetWeaponID() == TF_WEAPON_PIPEBOMBLAUNCHER ? 0.7f : 0.0f;
+
+	// Die Netzwerk-Position des Ziels ist schon um die eingehende Latenz alt, und unser
+	// Projektil entsteht erst, wenn der Befehl beim Server ankommt (ausgehende Latenz).
+	// Dazu der eine Tick, den wir in CreateMove hinterher sind.
+	const float flDelay = Backtrack::GetLatency() + TICKS_TO_TIME(1);
+	const float flInterval = interfaces::GlobalVars->interval_per_tick;
 
 	for (const auto &target : vTargets)
 	{
 		if (target.entity == nullptr)
 			continue;
 
-		float flTime = target.distance / prjInfo.speed;
-		if (flTime > config::aimbot::max_sim_time.Get())
+		// untere Schranke: schon die direkte Strecke dauert zu lange
+		if (target.distance / prjInfo.speed > flMaxSimTime)
 			continue;
 
-		flTime += flPrimeTime;
-		flTime += TICKS_TO_TIME(1); // we are always 1 tick behind on CreateMove
-
-		Vector vecAimPos{};
 		std::vector<Vector> vPath;
+		float flZOffset = 0.0f;
 
 		if (target.entity->IsPlayer())
 		{
 			CTFPlayer *pPlayer = static_cast<CTFPlayer *>(target.entity);
+			const float flSimTime = flMaxSimTime + flDelay + flPrimeTime;
 
-			// try to avoid reallocating a lot of memory
-			vPath.reserve(TIME_TO_TICKS(flTime));
+			vPath.reserve(TIME_TO_TICKS(flSimTime) + 2);
 
-			features::prediction.BeginPrediction(pPlayer, flTime);
-			features::prediction.Simulate(vPath);
+			features::prediction.BeginPrediction(pPlayer, flSimTime);
+			const bool bSimulated = features::prediction.Simulate(vPath);
 			features::prediction.EndPrediction();
 
-			if (vPath.empty())
+			if (!bSimulated || vPath.empty())
 				continue;
 
-			vecAimPos = vPath.back();
-			vecAimPos.z += GetInitialZOffset(pWeapon, pPlayer->m_vecMaxs());
+			flZOffset = GetInitialZOffset(pWeapon, pPlayer->m_vecMaxs());
 		}
 		else
 		{
-			vecAimPos = target.center;
 			vPath.emplace_back(target.center);
 		}
+
+		// frühester Tick, an dem das Projektil gleichzeitig mit dem Ziel ankommt
+		// (statt die Flugzeit einmal aus der aktuellen Entfernung zu schätzen)
+		int iHitTick = -1;
+		float flFlightTime = 0.0f;
+
+		for (size_t i = 0; i < vPath.size(); i++)
+		{
+			Vector vecPos = vPath[i];
+			vecPos.z += flZOffset;
+
+			float flTime = 0.0f;
+			if (!GetFlightTime(vecEyePos, vecPos, prjInfo.speed, flGravity, flTime))
+				continue;
+
+			if (flTime > flMaxSimTime)
+				continue;
+
+			const float flTargetTime = static_cast<float>(i) * flInterval;
+
+			// stehende Ziele (nur ein Punkt) sind immer erreichbar
+			if (vPath.size() == 1 || flTime + flPrimeTime + flDelay <= flTargetTime + flInterval * 0.5f)
+			{
+				iHitTick     = static_cast<int>(i);
+				flFlightTime = flTime;
+				break;
+			}
+		}
+
+		if (iHitTick < 0)
+			continue;
+
+		vPath.resize(iHitTick + 1);
+
+		Vector vecAimPos = vPath.back();
+		vecAimPos.z += flZOffset;
 
 		if (prjInfo.simple_trace)
 		{
@@ -284,18 +370,10 @@ void CAimbotProjectile::RunMain(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
 				vecAngle = vecDir.ToAngle();
 			}
 
-			m_pTarget                   = target.entity;
-			m_vecAimAngle               = vecAngle;
-			m_vecAimPos                 = vecAimPos;
-			m_vecPath                   = vPath;
-			m_flTimeToTarget	    = flTime;
-			CEntities::pAimbotTarget = target.entity;
-			return;
+			m_vecAimAngle = vecAngle;
 		}
 		else
 		{
-			float flGravity = sv_gravity->GetFloat() * 0.5f * prjInfo.gravity;
-
 			Vector vecAngle;
 			if (!SolveBallisticArc(vecAngle, vecEyePos, vecAimPos, prjInfo.speed, flGravity))
 				continue;
@@ -315,13 +393,15 @@ void CAimbotProjectile::RunMain(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
 					continue; // math isn't mathing for the new aim position
 			}
 
-			m_pTarget                   = target.entity;
-			m_vecAimAngle               = vecAngle;
-			m_vecAimPos                 = vecAimPos;
-			m_vecPath                   = vPath;
-			CEntities::pAimbotTarget = target.entity;
-			return;
+			m_vecAimAngle = vecAngle;
 		}
+
+		m_pTarget		 = target.entity;
+		m_vecAimPos		 = vecAimPos;
+		m_vecPath		 = std::move(vPath);
+		m_flTimeToTarget	 = flFlightTime + flPrimeTime;
+		CEntities::pAimbotTarget = target.entity;
+		return;
 	}
 }
 
@@ -504,16 +584,26 @@ void CAimbotProjectile::RunIndicator(ImDrawList* pDraw)
 	if (pWeapon == nullptr)
 		return ResetIndicator();
 
-	if (m_pTarget == nullptr)
-		return ResetIndicator();
-
-	if (m_pOldIndicatorTarget != m_pTarget)
+	CBaseEntity *pTarget;
+	Vector vecAimPos;
 	{
-		m_pOldIndicatorTarget = m_pTarget;
-		m_vecOldIndicatorPos  = m_vecAimPos;
+		std::lock_guard<std::mutex> lock(m_drawMutex);
+		pTarget	  = m_drawTarget;
+		vecAimPos = m_drawAimPos;
 	}
 
-	m_vecOldIndicatorPos = m_vecOldIndicatorPos.Lerp(m_vecAimPos, interfaces::GlobalVars->frametime * 10.0f);
+	if (pTarget == nullptr)
+		return ResetIndicator();
+
+	if (m_pOldIndicatorTarget != pTarget)
+	{
+		m_pOldIndicatorTarget = pTarget;
+		m_vecOldIndicatorPos  = vecAimPos;
+	}
+
+	// zeitbasiert glätten, damit es bei jeder FPS gleich schnell nachzieht
+	const float flBlend = 1.0f - std::exp(-15.0f * ImGui::GetIO().DeltaTime);
+	m_vecOldIndicatorPos = m_vecOldIndicatorPos.Lerp(vecAimPos, std::clamp(flBlend, 0.0f, 1.0f));
 
 	Vec2 screenPos;
 	if (helper::engine::WorldToScreen(m_vecOldIndicatorPos, screenPos))
@@ -559,10 +649,18 @@ float CAimbotProjectile::GetAimDrop(float flGravity, float flTimeSeconds)
 
 void CAimbotProjectile::RunPath(ImDrawList* pDraw)
 {
-	if (!config::aimbot::draw_predicted_player_path.Get() || m_pTarget == nullptr || m_vecPath.empty())
+	if (!config::aimbot::draw_predicted_player_path.Get())
 		return;
 
-	DrawPath(pDraw, m_vecPath);
+	std::vector<Vector> vPath;
+	{
+		std::lock_guard<std::mutex> lock(m_drawMutex);
+		if (m_drawTarget == nullptr || m_drawPath.empty())
+			return;
+		vPath = m_drawPath;
+	}
+
+	DrawPath(pDraw, vPath);
 }
 
 void CAimbotProjectile::DrawPath(ImDrawList* pDraw, const std::vector<Vector> &vPath)

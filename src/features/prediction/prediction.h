@@ -1,11 +1,19 @@
 #pragma once
 
+#include <deque>
+#include <unordered_map>
 #include <vector>
 
 #include "../../sdk/classes/entity.h"
 #include "../../sdk/definitions/ctracefilters.h"
 
 #include "../feature.h"
+#include "../config/config.h"
+
+BEGIN_CONFIG(prediction)
+	// Kurven/Strafes aus der Bewegungs-Historie fortsetzen
+	ADD_CONFIG(strafe, "prediction strafe", true)
+END_CONFIG()
 
 struct PredictionResult
 {
@@ -25,6 +33,12 @@ class CPrediction
 	void EndPrediction();
 
 	bool Simulate(std::vector<Vector> &path);
+
+	// in FRAME_NET_UPDATE_END: merkt sich die letzten Netzwerk-Positionen jedes Spielers
+	void StoreHistory();
+	void ClearHistory();
+	// mittlere Drehung der Laufrichtung in Grad pro Tick (0 = geradeaus/unklar)
+	float GetYawRate(CTFPlayer *pEntity);
 
       protected:
 	float GetAirSpeedCap();
@@ -54,6 +68,13 @@ class CPrediction
 	void AirMove();
 
       private:
+	struct MoveRecord
+	{
+		float simtime;
+		Vector origin;
+	};
+	std::unordered_map<int, std::deque<MoveRecord>> m_history;
+
 	CTFPlayer *m_pTarget;
 
 	Vector m_vecAbsOrigin;
@@ -73,10 +94,12 @@ class CPrediction
 	float m_flMaxSpeed;
 	float m_flAirSpeedCap;
 	float m_flTickInterval;
+	float m_flYawRate;
 
 	bool m_bAllowAutoMovement;
 	bool m_bIsOnGround;
 	bool m_bIsStarted;
+	bool m_bDucking;
 
 	CTraceFilterWorldAndPropsOnly m_filter;
 };

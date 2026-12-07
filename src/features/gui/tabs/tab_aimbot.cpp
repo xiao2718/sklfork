@@ -1,3 +1,4 @@
+#include "../../prediction/prediction.h"
 #include "../../binds/binds.h"
 #include "../../config/config.h"
 
@@ -96,6 +97,10 @@ static void DrawRightColumn()
 	ImGui::SliderFloat("Max Sim Time", &config::aimbot::max_sim_time.Get(), 0.0f, 5.0f);
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("Maximum allowed time to predict");
+
+	ImGui::Checkbox("Strafe Prediction", &config::prediction::strafe.Get());
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("Continue curves/strafes of the target instead of a straight line");
 
 	ImGui::Separator();
 

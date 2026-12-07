@@ -8,7 +8,7 @@ INIT_HOOK(SendNetMsg, bool, (void* ptr, INetMessage &msg, bool bForceReliable, b
 {
 	switch(msg.GetType())
 	{
-		case net_Tick:
+		case net_SetConVar:
 		{
 			features::nopush.OnSendNetMsg(msg);
 			break;

@@ -47,6 +47,14 @@ void Aimbot::Run(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd)
 {
 	ClearAimbotState(m_state);
 
+	// sonst bleiben Indikator/Pfad nach Waffenwechsel oder offenem Menü am alten Ziel stehen
+	const bool bBlocked = helper::engine::IsConsoleVisible() || helper::engine::IsGameUIVisible() || helper::localplayer::IsChatOpen();
+	if (bBlocked || pWeapon->GetWeaponType() != EWeaponType::PROJECTILE)
+	{
+		m_projectile.Reset();
+		m_projectile.ClearDrawState();
+	}
+
 	if (helper::engine::IsConsoleVisible())
 		return;
 
@@ -106,4 +114,5 @@ void Aimbot::Reset()
 {
 	m_projectile.Reset();
 	m_projectile.ResetIndicator();
+	m_projectile.ClearDrawState();
 }

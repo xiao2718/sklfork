@@ -7,6 +7,7 @@
 #include "../features/chams/chams.h"
 #include "../features/esp/esp.h"
 #include "../features/antiafk/antiafk.h"
+#include "../features/prediction/prediction.h"
 
 #include "../features/hookmanager/hookmanager.hpp"
 
@@ -23,6 +24,7 @@ INIT_VTABLE_HOOK(LevelShutdown, void, (CHLClient* rdi), interfaces::ClientDLL, 7
 	features::chams.OnLevelShutdown();
 	features::esp.OnLevelShutdown();
 	features::antiafk.OnLevelShutdown();
+	features::prediction.ClearHistory();
 
 	original_LevelShutdown(rdi);
 }

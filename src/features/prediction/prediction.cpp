@@ -6,6 +6,10 @@
 #include "../../sdk/helpers/engine/engine.h"
 
 #include "../logs/logs.h"
+#include "../entitylist/entitylist.h"
+
+#include <algorithm>
+#include <cmath>
 
 #define COORD_INTEGER_BITS 14
 #define COORD_FRACTIONAL_BITS 5
@@ -34,15 +38,20 @@ CPrediction::CPrediction()
 	m_flTargetSeconds    = 0.0f;
 	m_flMaxSpeed	     = 0.0f;
 	m_flTickInterval     = 0.0f;
+	m_flYawRate	     = 0.0f;
 
 	m_bAllowAutoMovement = false;
+	m_bDucking	     = false;
 	m_bIsOnGround	     = false;
 	m_bIsStarted	     = false;
 }
 
 float CPrediction::GetGravity()
 {
-	return 800.0f * m_flTickInterval * 0.5f;
+	// Source wendet pro Tick zweimal die halbe Gravitation an (Start-/FinishGravity)
+	static ConVar *sv_gravity = interfaces::Cvar->FindVar("sv_gravity");
+	const float flGravity	  = sv_gravity ? sv_gravity->GetFloat() : 800.0f;
+	return flGravity * m_flTickInterval * 0.5f;
 }
 
 void CPrediction::BeginPrediction(CTFPlayer *pEntity, float flTargetSeconds)
@@ -72,6 +81,7 @@ void CPrediction::BeginPrediction(CTFPlayer *pEntity, float flTargetSeconds)
 		return features::logs.Error("[CPrediction::BeginPrediction] sv_bounce is nullptr!");
 
 	m_filter.pSkip = m_pTarget = pEntity;
+	m_flTickInterval	   = interfaces::GlobalVars->interval_per_tick;
 
 	m_flAccelerate		   = sv_accelerate->GetFloat();
 	m_flGravity		   = GetGravity();
@@ -92,7 +102,8 @@ void CPrediction::BeginPrediction(CTFPlayer *pEntity, float flTargetSeconds)
 	m_flMaxSpeed		   = pEntity->m_flMaxspeed();
 	m_flTargetSeconds	   = flTargetSeconds;
 	m_flAirSpeedCap		   = GetAirSpeedCap();
-	m_flTickInterval	   = interfaces::GlobalVars->interval_per_tick;
+	m_bDucking		   = pEntity->GetFlags() & FL_DUCKING;
+	m_flYawRate		   = config::prediction::strafe.Get() ? GetYawRate(pEntity) : 0.0f;
 
 	m_vecWishDir		   = m_vecVelocity;
 	m_vecWishDir.z		   = 0;
@@ -124,10 +135,12 @@ void CPrediction::EndPrediction()
 	m_flBounce	     = 0.0f;
 	m_flTargetSeconds    = 0.0f;
 	m_flMaxSpeed	     = 0.0f;
+	m_flYawRate	     = 0.0f;
 
 	m_bAllowAutoMovement = false;
 	m_bIsOnGround	     = false;
 	m_bIsStarted	     = false;
+	m_bDucking	     = false;
 
 	m_filter.pSkip	     = nullptr;
 }
@@ -716,7 +729,7 @@ void CPrediction::Accelerate(Vector &wishdir, float wishspeed, float accel)
 void CPrediction::WalkMove(void)
 {
 	Vector wishdir	= m_vecWishDir;
-	float wishspeed = m_flMaxSpeed;
+	float wishspeed = m_bDucking ? m_flMaxSpeed * (1.0f / 3.0f) : m_flMaxSpeed;
 
 	Vector dest;
 	CGameTrace pm;
@@ -833,8 +846,26 @@ bool CPrediction::Simulate(std::vector<Vector> &path)
 
 	path.emplace_back(m_vecAbsOrigin);
 
+	const float flYawSin = std::sin(DEG2RAD(m_flYawRate));
+	const float flYawCos = std::cos(DEG2RAD(m_flYawRate));
+
+	auto RotateYaw = [&](Vector &v)
+	{
+		const float x = v.x * flYawCos - v.y * flYawSin;
+		const float y = v.x * flYawSin + v.y * flYawCos;
+		v.x = x;
+		v.y = y;
+	};
+
 	while (flClock < m_flTargetSeconds)
 	{
+		// Kurve fortsetzen: Laufrichtung und Geschwindigkeit pro Tick mitdrehen
+		if (m_flYawRate != 0.0f)
+		{
+			RotateYaw(m_vecVelocity);
+			RotateYaw(m_vecWishDir);
+		}
+
 		if (!CheckWater())
 			BeginGravity();
 
@@ -887,4 +918,120 @@ float CPrediction::GetAirSpeedCap()
 
 	float mod_air_control = AttributeHookValue(1.0f, "mod_air_control", m_pTarget, nullptr, true);
 	return flCap * mod_air_control;
+}
+
+void CPrediction::StoreHistory()
+{
+	int nPlayerCount = 0;
+	CTFPlayer **players = CEntities::GetPlayers(&nPlayerCount);
+
+	for (int i = 0; i < nPlayerCount; i++)
+	{
+		CTFPlayer *pPlayer = players[i];
+		if (pPlayer == nullptr)
+			continue;
+
+		auto &history = m_history[pPlayer->GetIndex()];
+
+		if (!pPlayer->IsAlive())
+		{
+			history.clear();
+			continue;
+		}
+
+		const float simtime = pPlayer->m_flSimulationTime();
+		const Vector origin = pPlayer->m_vecOrigin();
+
+		if (!history.empty())
+		{
+			const MoveRecord &last = history.front();
+
+			if (simtime == last.simtime)
+				continue; // kein neues Update
+
+			// Lücke, Zeitsprung oder Teleport: alte Daten taugen nicht mehr
+			const float dt = simtime - last.simtime;
+			if (dt < 0.0f || dt > 0.25f || (origin - last.origin).Length() > 300.0f)
+				history.clear();
+		}
+
+		history.push_front(MoveRecord{simtime, origin});
+
+		constexpr size_t MAX_RECORDS = 16;
+		while (history.size() > MAX_RECORDS)
+			history.pop_back();
+	}
+}
+
+void CPrediction::ClearHistory()
+{
+	m_history.clear();
+}
+
+float CPrediction::GetYawRate(CTFPlayer *pEntity)
+{
+	if (pEntity == nullptr)
+		return 0.0f;
+
+	auto it = m_history.find(pEntity->GetIndex());
+	if (it == m_history.end())
+		return 0.0f;
+
+	const auto &h = it->second;
+
+	// Richtungen über je 3 Updates messen: einzelne Ticks sind wegen der
+	// Positions-Quantisierung (1/32 Unit) zu verrauscht
+	constexpr size_t STEP	  = 3;
+	constexpr size_t SAMPLES = 4; // Richtungen -> 3 Drehungen
+
+	if (h.size() < STEP * SAMPLES + 1)
+		return 0.0f;
+
+	float yaws[SAMPLES];
+	float times[SAMPLES];
+
+	for (size_t k = 0; k < SAMPLES; k++)
+	{
+		const MoveRecord &a = h[k * STEP];
+		const MoveRecord &b = h[(k + 1) * STEP];
+
+		const float dt = a.simtime - b.simtime;
+		if (dt <= 0.0f)
+			return 0.0f;
+
+		const Vector delta = a.origin - b.origin;
+		if (delta.Length2D() / dt < 60.0f)
+			return 0.0f; // steht oder läuft zu langsam für eine sinnvolle Richtung
+
+		yaws[k]	 = RAD2DEG(std::atan2(delta.y, delta.x));
+		times[k] = (a.simtime + b.simtime) * 0.5f;
+	}
+
+	const float interval = interfaces::GlobalVars->interval_per_tick;
+
+	float flTotalTurn  = 0.0f;
+	float flTotalTicks = 0.0f;
+	int iSign	   = 0;
+
+	for (size_t k = 0; k + 1 < SAMPLES; k++)
+	{
+		const float turn  = std::remainder(yaws[k] - yaws[k + 1], 360.0f);
+		const float ticks = (times[k] - times[k + 1]) / interval;
+		if (ticks <= 0.0f)
+			return 0.0f;
+
+		// unter ~0.15 Grad/Tick ist es praktisch geradeaus
+		if (std::fabs(turn) / ticks < 0.15f)
+			return 0.0f;
+
+		const int sign = turn > 0.0f ? 1 : -1;
+		if (iSign != 0 && sign != iSign)
+			return 0.0f; // Zickzack: Richtung nicht vorhersagbar
+
+		iSign = sign;
+		flTotalTurn += turn;
+		flTotalTicks += ticks;
+	}
+
+	return std::clamp(flTotalTurn / flTotalTicks, -8.0f, 8.0f);
 }

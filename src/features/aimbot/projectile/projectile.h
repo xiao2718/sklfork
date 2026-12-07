@@ -1,5 +1,8 @@
 #pragma once
 
+#include <mutex>
+#include <vector>
+
 #include "../../../sdk/classes/player.h"
 #include "../../../sdk/classes/weaponbase.h"
 
@@ -29,6 +32,7 @@ public:
 	CAimbotProjectile();
 
 	void RunMain(CTFPlayer *pLocal, CTFWeaponBase *pWeapon);
+	void ClearDrawState();
 	void RunAim(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd, AimbotState &pState);
 	void RunIndicator(ImDrawList* pDraw);
 	void RunPath(ImDrawList* pDraw);
@@ -42,6 +46,9 @@ public:
 private:
 	float GetInitialZOffset(CTFWeaponBase *pWeapon, const Vector &vecMaxs);
 	bool SolveBallisticArc(Vector &outAngle, const Vector p0, const Vector p1, float flSpeed, float flGravity);
+	bool GetFlightTime(const Vector &vecFrom, const Vector &vecTo, float flSpeed, float flGravity, float &flOut);
+	void FindTarget(CTFPlayer *pLocal, CTFWeaponBase *pWeapon);
+	void PublishDrawState();
 	bool CheckTrajectory(CBaseEntity *pTarget, const Vector vecStartPos, const Vector vecTargetPos,
 			const Vector vecAngle, const ProjectileInfo_t &prjInfo, float flGravity);
 	std::vector<PotentialTarget> GetBestTargets(CTFPlayer *pLocal, CTFWeaponBase *pWeapon);
@@ -65,10 +72,16 @@ private:
 	Vector m_vecAimAngle;
 	Vector m_vecAimPos;
 
-	Vector m_vecOldIndicatorPos;
-	CBaseEntity *m_pOldIndicatorTarget;
+	// Kopie für den Render-Thread (ImGui läuft im Present-Hook, nicht in CreateMove)
+	std::mutex m_drawMutex;
+	std::vector<Vector> m_drawPath;
+	Vector m_drawAimPos;
+	CBaseEntity *m_drawTarget = nullptr;
 
-	float m_flTimeToTarget;
+	Vector m_vecOldIndicatorPos;
+	CBaseEntity *m_pOldIndicatorTarget = nullptr;
+
+	float m_flTimeToTarget = 0.0f;
 
 	#if 0
 	IPhysicsEnvironment* m_pPhysEnv = nullptr;

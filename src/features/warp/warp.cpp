@@ -62,7 +62,7 @@ void Warp::DrawContents()
 		draw->AddRectFilled(min, max, IM_COL32(0, 119, 200, 255), 2.0f);
 
 	char chrText[12];
-	sprintf(chrText, "%i/%i", Warp::m_iStoredTicks, GetMaxTicks());
+	snprintf(chrText, sizeof(chrText), "%i/%i", Warp::m_iStoredTicks, GetMaxTicks());
 	ImVec2 textSize = ImGui::CalcTextSize(chrText);
 
 	draw->AddText(

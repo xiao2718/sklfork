@@ -208,6 +208,7 @@ void DrawESPTab()
                 ImGui::SliderInt("Stencil##Glow", &config::glow::stencil.Get(), 0, 10);
                 ImGui::SliderInt("Blur##Glow", &config::glow::blur.Get(), 0, 10);
                 ImGui::Checkbox("Highlight Weapon##Glow", &config::glow::weapon.Get());
+                ImGui::Checkbox("Visible Only##Glow", &config::glow::visible_only.Get());
 
                 ImGui::Separator();
 

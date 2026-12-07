@@ -35,6 +35,7 @@ using Host_ShouldRunFn = bool (*)(void);
 
 void TickManager::Post_CreateMove(int sequence_number)
 {
+
 	CUserCmd *pCmd = &(static_cast<IInput *>(interfaces::CInput))->m_pCommands[sequence_number % 90];
 	if (pCmd == nullptr)
 		return;
@@ -53,6 +54,7 @@ void TickManager::Post_CreateMove(int sequence_number)
 
 	if (!pLocal || !pLocal->IsAlive() || pLocal->IsTaunting())
 		return;
+
 
 	features::bhop.Run(pLocal, pCmd);
 	features::autostrafe.Run(pLocal, pCmd);
@@ -99,7 +101,7 @@ void TickManager::CL_SendMove(void)
 	// Determine number of backup commands to send along
 	int extracmds = m_iChokedCommands + 1 - moveMsg.m_nNewCommands;
 	int backupcmds = std::max(2, extracmds);
-	moveMsg.m_nBackupCommands = std::clamp(0, backupcmds, MAX_BACKUP_COMMANDS);
+	moveMsg.m_nBackupCommands = std::clamp(backupcmds, 0, MAX_BACKUP_COMMANDS);
 
 	int numcmds = moveMsg.m_nNewCommands + moveMsg.m_nBackupCommands;
 	int from = -1; // first command is deltaed against zeros

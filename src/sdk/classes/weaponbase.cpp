@@ -275,7 +275,12 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 	CTFPlayer* pOwner = static_cast<CTFPlayer*>(pOwnerEntity);
 
 	bool bDucking	 = pOwner->GetFlags() & FL_DUCKING;
-	float flGravity	 = interfaces::Cvar->FindVar("sv_gravity")->GetFloat() / 800;
+	// reiner Faktor auf sv_gravity (das rechnet der Aimbot drauf). MOVETYPE_FLYGRAVITY-Projektile
+	// (Pfeile, Bolzen, Spritzen, Flares) fallen laut Source mit gravity * sv_gravity.
+	// VPhysics-Projektile (Pipes, Stickies, Jars, Cleaver, Ball, Sandvich) haben Luftwiderstand
+	// und einen Aufwärts-Kick, dafür bleibt der bisherige empirische Faktor 0.5.
+	constexpr float flGravity	  = 1.0f;
+	constexpr float flPhysicsGravity = 0.5f;
 
 	int id		 = this->GetWeaponID();
 
@@ -317,12 +322,13 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 		//bool bIsCannon = id == TF_WEAPON_CANNON;
 		/*float mortar =
 		    bIsCannon ? AttributeHookValue(0.f, "grenade_launcher_mortar_mode", this, nullptr, true) : 0;*/
+		// Source: GetProjectileSpeed() wendet mult_projectile_speed an, FirePipeBomb() danach mult_projectile_range
 		pOut.speed =
 		    AttributeHookValue(pOwner->InCond(TF_COND_RUNE_PRECISION)
 					   ? 3000
-					   : AttributeHookValue(1200, "mult_projectile_range", this, nullptr, true),
+					   : AttributeHookValue(1200, "mult_projectile_speed", this, nullptr, true),
 				       "mult_projectile_range", this, nullptr, true);
-		pOut.gravity = flGravity;
+		pOut.gravity = flPhysicsGravity;
 		pOut.offset.Set(16, 8, -6);
 		return true;
 	}
@@ -330,19 +336,17 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 	case TF_WEAPON_PIPEBOMBLAUNCHER:
 	{
 		pOut.offset.Set(16, 8, -6);
-		pOut.gravity		  = flGravity;
+		pOut.gravity		  = flPhysicsGravity;
 
-		/*float charge		  = 0.0f;
-		float m_flChargeBeginTime = ((CTFPipebombLauncher *)this)->m_flChargeBeginTime();
-		if (m_flChargeBeginTime > flTickBase)
-			charge = 0.0f;
-		else
-			charge = flTickBase - m_flChargeBeginTime;*/
+		// Source: RemapValClamped(curtime - chargebegin, 0, GetChargeMaxTime(), 900, 2400), danach mult_projectile_range
+		const float flChargeBegin = static_cast<CTFPipebombLauncher *>(this)->m_flChargeBeginTime();
+		const float flMaxCharge	  = AttributeHookValue(4.0f, "stickybomb_charge_rate", this, nullptr, true);
+		float charge		  = 0.0f;
+		if (flChargeBegin > 0.0f)
+			charge = TICKS_TO_TIME(pOwner->GetTickBase()) - flChargeBegin;
 
-		pOut.speed = AttributeHookValue(
-		    Math::RemapVal(0, 0, AttributeHookValue(4.0f, "stickybomb_charge_rate", this, nullptr, true),
-				   900, 2400, true),
-		    "mult_projectile_range", this, nullptr, true);
+		pOut.speed = AttributeHookValue(Math::RemapVal(charge, 0, flMaxCharge, 900, 2400, true),
+						"mult_projectile_range", this, nullptr, true);
 		return true;
 	}
 
@@ -351,7 +355,7 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 		pOut.offset.Set(23.5, 12, bDucking ? 8 : -3);
 		pOut.hull.Set(0, 0, 0);
 		pOut.speed    = AttributeHookValue(2000, "mult_projectile_speed", this, nullptr, true);
-		pOut.gravity  = 0.01f;
+		pOut.gravity  = 0.3f; // FLARE_GRAVITY
 		pOut.lifetime = 0.3 * flGravity;
 		return true;
 	}
@@ -431,7 +435,7 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 	{
 		pOut.offset.Set(16, 8, -6);
 		pOut.hull.Set(1, 1, 10); // wtf is this 10?
-		pOut.gravity  = 1;
+		pOut.gravity  = flPhysicsGravity;
 		pOut.lifetime = 2.2;
 		return true;
 	}
@@ -441,7 +445,7 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 	{
 		static ConVar *tf_scout_stunball_base_speed = interfaces::Cvar->FindVar("tf_scout_stunball_base_speed");
 		pOut.speed				    = tf_scout_stunball_base_speed->GetFloat();
-		pOut.gravity				    = 1;
+		pOut.gravity				    = flPhysicsGravity;
 		pOut.lifetime				    = flGravity;
 		return true;
 	}
@@ -451,7 +455,7 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 	{
 		pOut.offset.Set(16, 8, -6);
 		pOut.speed    = 1000;
-		pOut.gravity  = 1;
+		pOut.gravity  = flPhysicsGravity;
 		pOut.lifetime = 2.2;
 		pOut.hull.Set(3, 3, 3);
 		return true;
@@ -461,7 +465,7 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 	{
 		pOut.offset.Set(16, 8, -6);
 		pOut.speed    = 2000;
-		pOut.gravity  = 1;
+		pOut.gravity  = flPhysicsGravity;
 		pOut.lifetime = 2.2;
 		pOut.hull.Set(3, 3, 3);
 		return true;
@@ -472,7 +476,7 @@ bool CTFWeaponBase::GetProjectileInfo(ProjectileInfo_t &pOut)
 		pOut.offset.z = -8;
 		pOut.hull.Set(17, 17, 7);
 		pOut.speed   = 500;
-		pOut.gravity = 1 * flGravity;
+		pOut.gravity = flPhysicsGravity;
 		return true;
 	}
 	}

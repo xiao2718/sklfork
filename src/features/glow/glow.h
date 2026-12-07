@@ -17,6 +17,7 @@ BEGIN_CONFIG(glow)
 
 	ADD_CONFIG(enabled, "glow enabled", false)
 	ADD_CONFIG(weapon, "glow weapon", false)
+	ADD_CONFIG(visible_only, "glow visible only", false)
 	ADD_CONFIG(healthpack, "glow healthpack", false)
 	ADD_CONFIG(ammopack, "glow ammopack", false)
 	ADD_CONFIG(stencil, "glow stencil", 0)

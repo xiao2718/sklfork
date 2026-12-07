@@ -52,7 +52,7 @@ void CEntities::UpdatePlayers()
 	s_nTeammateCount = 0;
 	s_nEnemyCount = 0;
 
-	for (int i = 0; i < nMaxClients; i++)
+	for (int i = 1; i <= nMaxClients; i++)
 	{
 		CTFPlayer* pPlayer = reinterpret_cast<CTFPlayer*>(interfaces::EntityList->GetClientEntity(i));
 

@@ -59,6 +59,10 @@ void CCustomFov::OnOverrideView(CTFPlayer* local, CViewSetup* view)
 	if (!local || !view)
 		return;
 
+	// ohne aktivierte Custom-FOV nichts anfassen
+	if (!config::customfov::enabled.Get())
+		return;
+
 	float target_fov = GetTargetFov(local);
 
 	// force shit
@@ -66,7 +70,7 @@ void CCustomFov::OnOverrideView(CTFPlayer* local, CViewSetup* view)
 	{
 		view->fov = target_fov;
 
-		apply_viewmodel_fov(local, target_fov);
+		apply_viewmodel_fov(local, get_unzoomed_fov(local));
 
 		return;
 	}
@@ -79,5 +83,6 @@ void CCustomFov::OnOverrideView(CTFPlayer* local, CViewSetup* view)
 	view->fov = interpolated_target_fov;
 	old_target_fov = interpolated_target_fov;
 
-	apply_viewmodel_fov(local, interpolated_target_fov);
+	// default fov nicht auf die Zoom-FOV setzen, sonst ist die Zoom-Sensitivity 1:1 statt reduziert
+	apply_viewmodel_fov(local, get_unzoomed_fov(local));
 }

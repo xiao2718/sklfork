@@ -309,8 +309,6 @@ void Backtrack::DoPostScreenSpaceEffects()
 		config::colors::backtrack.Get().g()/255.0f,
 		config::colors::backtrack.Get().b()/255.0f
 	};
-	interfaces::RenderView->SetColorModulation(color);
-
 	const auto& matID = config::backtrack::material.Get();
 
 	if (matID == 0)
@@ -318,6 +316,8 @@ void Backtrack::DoPostScreenSpaceEffects()
 
 	const auto& mat = features::materials.FindMaterial(matID);
 	if (!mat) return;
+
+	interfaces::RenderView->SetColorModulation(color);
 
 	interfaces::RenderView->SetBlend((*mat)->GetAlpha());
 	interfaces::ModelRender->ForcedMaterialOverride((*mat)->GetMaterial());
@@ -390,7 +390,7 @@ bool Backtrack::IsDrawing()
 	return m_drawing;
 }
 
-std::optional<LagCompRecord> Backtrack::GetDrawingRecord()
+const LagCompRecord *Backtrack::GetDrawingRecord()
 {
-	return m_drawing ? *m_current_drawing_record : LagCompRecord{};
+	return m_drawing ? m_current_drawing_record : nullptr;
 }

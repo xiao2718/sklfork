@@ -18,16 +18,9 @@ INIT_VTABLE_HOOK(DrawModelExecute, void, (IVModelRender* thisptr, const DrawMode
 	if (interfaces::Engine->IsTakingScreenshot())
 		return original_DrawModelExecute(thisptr, state, pInfo, pCustomBoneToWorld);
 
-	if (features::backtrack.IsDrawing())
-		return original_DrawModelExecute(thisptr, state, pInfo, features::backtrack.GetDrawingRecord()->m_Bones);
+	if (const LagCompRecord *record = features::backtrack.GetDrawingRecord())
+		return original_DrawModelExecute(thisptr, state, pInfo, const_cast<matrix3x4 *>(record->m_Bones));
 
-	if (!features::chams.IsDrawing() && !features::glow.IsRunning())
-	{
-		float color[3] = {1, 1, 1};
-		interfaces::RenderView->SetColorModulation(color);
-		interfaces::RenderView->SetBlend(1.0f);
-		interfaces::ModelRender->ForcedMaterialOverride(nullptr);
-	}
 
 	if (features::chams.IsDrawing() || features::glow.IsRunning())
 		return original_DrawModelExecute(thisptr, state, pInfo, pCustomBoneToWorld);

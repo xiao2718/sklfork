@@ -2,6 +2,35 @@
 
 #include "../esp/esp_utils.h"
 #include "../colors/colors.h"
+#include "../../sdk/definitions/ctracefilters.h"
+
+static bool IsVisibleFromLocal(CTFPlayer* pLocal, CTFPlayer* pTarget)
+{
+	CTraceFilterHitscan filter;
+	filter.pSkip = pLocal;
+
+	const Vector eyePos = pLocal->GetEyePos();
+	const Vector origin = pTarget->GetAbsOrigin();
+
+	Vector head = origin;
+	head.z += pTarget->m_vecViewOffset().z;
+
+	Vector feet = origin;
+	feet.z += 5.0f;
+
+	const Vector points[] = {pTarget->GetCenter(), head, feet};
+
+	for (const Vector& point : points)
+	{
+		CGameTrace trace;
+		helper::engine::Trace(eyePos, point, MASK_SHOT | CONTENTS_HITBOX, &filter, &trace);
+
+		if (trace.fraction >= 1.0f || trace.m_pEnt == pTarget)
+			return true;
+	}
+
+	return false;
+}
 
 void Glow::Init()
 {
@@ -97,7 +126,7 @@ void Glow::GetEntities()
 
 	for (int i = 0; i < nPlayerCount; i++)
 	{
-		CBaseEntity* entity = players[i];
+		CTFPlayer* entity = players[i];
 
 		if (!ESP_Utils::IsValidEntity(pLocal, entity))
 			continue;
@@ -106,6 +135,9 @@ void Glow::GetEntities()
 			continue;
 
 		if (!entity->IsAlive())
+			continue;
+
+		if (config::glow::visible_only.Get() && !IsVisibleFromLocal(pLocal, entity))
 			continue;
 
 		glowEnts.emplace_back(entity);
@@ -158,6 +190,9 @@ void Glow::Run()
 
 	{ // stencil pass
 		pRenderContext->SetStencilEnable(true);
+		// der Draw-Pass setzt die Write-Mask auf 0, ohne das hier würde ab dem 2. Frame nichts mehr in den Stencil geschrieben
+		pRenderContext->SetStencilWriteMask(0xFF);
+		pRenderContext->SetStencilTestMask(0xFF);
 		float savedBlend = interfaces::RenderView->GetBlend();
 		interfaces::ModelRender->ForcedMaterialOverride(m_Materials.glowColor);
 		interfaces::RenderView->SetBlend(0);
@@ -264,6 +299,7 @@ void Glow::Run()
 			pRenderContext->DrawScreenSpaceRectangle(m_Materials.haloAddToScreen, 0, 0, w, h, 0, 0,
 								 w - 1, h - 1, w, h);
 
+		pRenderContext->SetStencilWriteMask(0xFF);
 		pRenderContext->SetStencilEnable(false);
 	}
 }
