@@ -260,12 +260,22 @@ void ESP::FillTargets(CTFPlayer* pLocal)
 	int localIndex = pLocal->GetIndex();
 	Vec3 localOrigin = pLocal->GetAbsOrigin();
 
-	int nPlayerCount = 0;
-	auto players = CEntities::GetPlayers(&nPlayerCount);
+	// Spieler und (falls aktiviert) Gebäude in einer Liste
+	std::vector<CBaseEntity*> targets;
 
-	for (int i = 0; i < nPlayerCount; i++)
+	int nPlayerCount = 0;
+	auto playerList = CEntities::GetPlayers(&nPlayerCount);
+	targets.assign(playerList, playerList + nPlayerCount);
+
+	if (config::esp::buildings.Get())
 	{
-		auto player = players[i];
+		int nBuildingCount = 0;
+		auto buildingList = CEntities::GetBuildings(&nBuildingCount);
+		targets.insert(targets.end(), buildingList, buildingList + nBuildingCount);
+	}
+
+	for (CBaseEntity* player : targets)
+	{
 
 		if (player == nullptr)
 			continue;
@@ -319,13 +329,15 @@ void ESP::FillTargets(CTFPlayer* pLocal)
 		tempData.emplace_back(data);
 	}
 
-	#if 0
-	for (const auto& entry : features::entities.GetStaticEntities())
-	{
-		if (entry.entity == nullptr)
-			continue;
+	int nPickupCount = 0;
+	CBaseEntity** pickups = (config::esp::ammopack.Get() || config::esp::medkit.Get())
+		? CEntities::GetPickups(&nPickupCount) : nullptr;
 
-		bool is_ammo_pack = static_cast<CBaseAnimating*>(entry.entity)->IsAmmoPack();
+	for (int p = 0; p < nPickupCount; p++)
+	{
+		CBaseEntity* pickup = pickups[p];
+
+		bool is_ammo_pack = static_cast<CBaseAnimating*>(pickup)->IsAmmoPack();
 
 		if (is_ammo_pack && !config::esp::ammopack.Get())
 			continue;
@@ -334,20 +346,20 @@ void ESP::FillTargets(CTFPlayer* pLocal)
 			continue;
 
 		ESPData data;
-		if (!GetEntityBounds(entry.entity, data))
+		if (!GetEntityBounds(pickup, data))
 			continue;
 
-		data.text_scale = GetTextScale(localOrigin.DistTo(entry.entity->GetAbsOrigin()));
-		data.className = entry.entity->GetClientClass()->networkName;
+		data.text_scale = GetTextScale(localOrigin.DistTo(pickup->GetAbsOrigin()));
+		data.className = is_ammo_pack ? "Ammo" : "Health";
+		data.name = data.className;
 		data.hasHealthbar = false;
 
-		data.color = static_cast<CBaseAnimating*>(entry.entity)->IsAmmoPack()
+		data.color = static_cast<CBaseAnimating*>(pickup)->IsAmmoPack()
 		? config::colors::ammopack.Get()
 		: config::colors::healthkit.Get();
 
 		tempData.emplace_back(data);
 	}
-	#endif
 
 	std::lock_guard<std::mutex> lock(m_esp_mutex);
 	m_vec_data = std::move(tempData);

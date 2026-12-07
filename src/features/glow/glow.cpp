@@ -143,18 +143,44 @@ void Glow::GetEntities()
 		glowEnts.emplace_back(entity);
 	}
 
-	#if 0
-	for (const auto& ent : features::entities.GetStaticEntities())
+	int nBuildingCount = 0;
+	CBaseEntity** buildings = config::glow::buildings.Get() ? CEntities::GetBuildings(&nBuildingCount) : nullptr;
+
+	for (int i = 0; i < nBuildingCount; i++)
 	{
-		if (ent.entity == nullptr)
+		CBaseEntity* building = buildings[i];
+
+		if (building->m_iTeamNum() == pLocal->m_iTeamNum())
 			continue;
 
-		if (!ent.entity->ShouldDraw())
+		if (!ESP_Utils::IsValidEntity(pLocal, building) || !building->ShouldDraw())
 			continue;
 
-		glowEnts.emplace_back(ent.entity);
+		glowEnts.emplace_back(building);
 	}
-	#endif
+
+	const bool bHealth = config::glow::healthpack.Get();
+	const bool bAmmo   = config::glow::ammopack.Get();
+
+	if (bHealth || bAmmo)
+	{
+		int nPickupCount = 0;
+		CBaseEntity** pickups = CEntities::GetPickups(&nPickupCount);
+
+		for (int i = 0; i < nPickupCount; i++)
+		{
+			CBaseAnimating* pickup = static_cast<CBaseAnimating*>(pickups[i]);
+
+			if (!pickup->ShouldDraw())
+				continue;
+
+			const bool bIsAmmo = pickup->IsAmmoPack();
+			if ((bIsAmmo && !bAmmo) || (!bIsAmmo && !bHealth))
+				continue;
+
+			glowEnts.emplace_back(pickup);
+		}
+	}
 }
 
 // Call in DoPostScreenSpaceEffects

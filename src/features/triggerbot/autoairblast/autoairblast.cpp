@@ -1,95 +1,137 @@
 #include "autoairblast.h"
-
 #include "../triggerbot.h"
 
-// This is probabaly not as good as doing with traces and stuff
-// But couldn't get it to work lol
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+
+#include "../../backtrack/backtrack.h"
+
+// Nachgebaut nach CTFWeaponBase::DeflectProjectiles() (tf_weaponbase.cpp):
+// eine achsenparallele Box mit halber Größe GetDeflectionSize() = (128, 128, 64) * deflection_size_multiplier,
+// deren Mitte um das größte Element der Größe vor den Augen liegt. Getroffen wird, was in der Box liegt,
+// abwehrbar ist und für den Pyro sichtbar ist (FVisible mit MASK_SOLID).
+
+static Vector GetDeflectionSize(CTFWeaponBase *pWeapon)
+{
+	const float flMult = AttributeHookValue(1.0f, "deflection_size_multiplier", pWeapon, nullptr, true);
+	return Vector(128.0f, 128.0f, 64.0f) * flMult;
+}
+
+// Projektile werden vom Server nicht lag-kompensiert: bis unser Befehl ausgeführt wird, sind sie
+// um Interp + Ping + einen Tick weiter als das, was wir gerade sehen.
+static Vector PredictProjectilePos(CBaseEntity *pProjectile)
+{
+	const float flTime = Backtrack::GetInterp() + Backtrack::GetLatency() + TICKS_TO_TIME(1);
+	return pProjectile->GetCenter() + pProjectile->EstimateAbsVelocity() * flTime;
+}
+
+static bool IsTargetProjectile(CTFPlayer *pLocal, CBaseEntity *pEntity)
+{
+	return pEntity != nullptr && pEntity->IsProjectile() && pEntity->m_iTeamNum() != pLocal->m_iTeamNum();
+}
+
 bool AutoAirblast::CanAirblastHit(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CBaseEntity *pTarget, Vector &vecForward)
 {
-	Vector dir = (pTarget->GetCenter() - pLocal->GetCenter());
+	const Vector vecSize   = GetDeflectionSize(pWeapon);
+	const float flMaxElem  = std::max({vecSize.x, vecSize.y, vecSize.z});
+	const Vector vecEye    = pLocal->GetEyePos();
+	const Vector vecCenter = vecEye + vecForward * flMaxElem;
+	const Vector vecPos    = PredictProjectilePos(pTarget);
+	const Vector delta     = vecPos - vecCenter;
 
-	// check distance
-	if (dir.Length() > 276.0f)
+	// UTIL_EntitiesInBox prüft die Überlappung mit der Projektil-BBox, daher etwas Toleranz
+	constexpr float MARGIN = 4.0f;
+	if (std::fabs(delta.x) > vecSize.x + MARGIN || std::fabs(delta.y) > vecSize.y + MARGIN ||
+	    std::fabs(delta.z) > vecSize.z + MARGIN)
 		return false;
 
-	float dot = vecForward.Dot(dir);
-	float flAirblastConeScale =
-	    std::clamp(1.0f - AttributeHookValue(0.2f, "mult_airblast_cone_scale", pWeapon, nullptr, true), 0.0f, 1.0f);
+	CGameTrace trace;
+	CTraceFilterWorldAndPropsOnly filter;
+	helper::engine::Trace(vecEye, vecPos, MASK_SOLID, &filter, &trace);
 
-	return dot >= flAirblastConeScale;
+	return trace.fraction >= 1.0f || trace.m_pEnt == pTarget;
 }
 
-void LegitAirblast(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd)
+static void LegitAirblast(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd)
 {
-	Vector viewAngles;
-	interfaces::Engine->GetViewAngles(viewAngles);
 	Vector viewForward;
-	Math::AngleVectors(viewAngles, &viewForward);
-	viewForward.Normalize();
+	Math::AngleVectors(pCmd->viewangles, &viewForward);
 
-	#if 0
-	for (auto &entry : features::entities.GetEntities())
+	int nCount = 0;
+	CBaseEntity **projectiles = CEntities::GetProjectiles(&nCount);
+
+	for (int i = 0; i < nCount; i++)
 	{
-		if (!(entry.flags & EntityFlags::IsProjectile))
+		CBaseEntity *pProjectile = projectiles[i];
+
+		if (!IsTargetProjectile(pLocal, pProjectile))
 			continue;
 
-		if (!(entry.flags & EntityFlags::IsEnemy))
-			continue;
-
-		if (entry.ptr == nullptr)
-			continue;
-
-		if (!features::autoairblast.CanAirblastHit(pLocal, pWeapon, entry.ptr, viewForward))
+		if (!features::autoairblast.CanAirblastHit(pLocal, pWeapon, pProjectile, viewForward))
 			continue;
 
 		pCmd->buttons |= IN_ATTACK2;
 		return;
 	}
-	#endif
 }
 
-void RageAirblast(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd, bool *pSendPacket)
+static void RageAirblast(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd)
 {
-	Vector viewAngles;
-	interfaces::Engine->GetViewAngles(viewAngles);
-	Vector viewForward;
-	Math::AngleVectors(viewAngles, &viewForward);
-	viewForward.Normalize();
+	const Vector vecEye = pLocal->GetEyePos();
 
-	Vector shootPos = pLocal->GetCenter();
+	int nCount = 0;
+	CBaseEntity **projectiles = CEntities::GetProjectiles(&nCount);
 
-	#if 0
-	for (auto &entry : features::entities.GetEntities())
+	// das nächste erreichbare Projektil zuerst
+	bool bFound = false;
+	Vector vecBestAngle;
+	float flBestDist = FLT_MAX;
+
+	for (int i = 0; i < nCount; i++)
 	{
-		if (!(entry.flags & EntityFlags::IsProjectile))
+		CBaseEntity *pProjectile = projectiles[i];
+
+		if (!IsTargetProjectile(pLocal, pProjectile))
 			continue;
 
-		if (!(entry.flags & EntityFlags::IsEnemy))
+		const Vector vecPos = PredictProjectilePos(pProjectile);
+		const float flDist  = vecEye.DistTo(vecPos);
+		if (flDist >= flBestDist)
 			continue;
 
-		if (entry.ptr == nullptr)
+		Vector vecAngle = Math::CalcAngle(vecEye, vecPos);
+		Vector vecForward;
+		Math::AngleVectors(vecAngle, &vecForward);
+
+		if (!features::autoairblast.CanAirblastHit(pLocal, pWeapon, pProjectile, vecForward))
 			continue;
 
-		Vector center  = entry.ptr->GetCenter();
-		Vector dir     = center - shootPos;
-		float distance = dir.Normalize();
-		if (distance > 276.0f)
-			continue;
-
-		pCmd->viewangles = dir.ToAngle();
-		pCmd->buttons |= IN_ATTACK2;
-		return;
+		bFound	     = true;
+		vecBestAngle = vecAngle;
+		flBestDist   = flDist;
 	}
-	#endif
+
+	if (!bFound)
+		return;
+
+	pCmd->viewangles = vecBestAngle;
+	pCmd->buttons |= IN_ATTACK2;
 }
 
 void AutoAirblast::Run(CTFPlayer *pLocal, CTFWeaponBase *pWeapon, CUserCmd *pCmd, bool *pSendPacket)
 {
+	(void)pSendPacket;
+
 	if (!pWeapon->CanAirblast())
+		return;
+
+	// mit den Augen unter Wasser bricht DeflectProjectiles ab (WL_Eyes = 3)
+	if (pLocal->m_nWaterLevel() >= 3)
 		return;
 
 	if (config::autoairblast::enabled.Get() == static_cast<int>(GenericMode::LEGIT))
 		LegitAirblast(pLocal, pWeapon, pCmd);
 	else
-		RageAirblast(pLocal, pWeapon, pCmd, pSendPacket);
+		RageAirblast(pLocal, pWeapon, pCmd);
 }

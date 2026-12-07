@@ -57,9 +57,6 @@ void Chams::OnDoPostScreenSpaceEffects(CTFPlayer* pLocal)
 	int nPlayerCount = 0;
 	CTFPlayer** players = CEntities::GetPlayers(&nPlayerCount);
 
-	if ( nPlayerCount == 0 )
-		return;
-
 	for (int i = 0; i < nPlayerCount; i++)
 	{
 		CTFPlayer* ent = players[i];
@@ -68,6 +65,17 @@ void Chams::OnDoPostScreenSpaceEffects(CTFPlayer* pLocal)
 			continue;
 
 		ApplyMaterials(ent, DRAW_FLAGS);
+	}
+
+	int nBuildingCount = 0;
+	CBaseEntity** buildings = config::chams::buildings.Get() ? CEntities::GetBuildings(&nBuildingCount) : nullptr;
+
+	for (int i = 0; i < nBuildingCount; i++)
+	{
+		if (!IsValidEntity(pLocal, buildings[i]))
+			continue;
+
+		ApplyMaterials(buildings[i], DRAW_FLAGS);
 	}
 
 	interfaces::RenderView->SetBlend(savedBlend);

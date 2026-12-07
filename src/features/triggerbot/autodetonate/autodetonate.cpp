@@ -14,21 +14,22 @@
 constexpr int MAX_STICKIES = 14; // Scottish Resistance
 
 using sticky_list = std::array<CTFGrenadePipebombProjectile*, MAX_STICKIES>;
-using entity_list = std::vector<CBaseEntity*>;
 
-static sticky_list get_stickies(const entity_list& entities, CTFWeaponBase* weapon)
+static sticky_list get_stickies(CTFWeaponBase* weapon)
 {
 	sticky_list projectiles {nullptr};
 
 	int count = 0;
 	const int weapon_index = weapon->entindex();
 
-	for (auto entity : entities)
-	{
-		if (!entity)
-			continue;
+	int num_projectiles = 0;
+	CBaseEntity** entities = CEntities::GetProjectiles(&num_projectiles);
 
-		if (!entity->IsProjectile())
+	for (int e = 0; e < num_projectiles && count < MAX_STICKIES; e++)
+	{
+		CBaseEntity* entity = entities[e];
+
+		if (!entity)
 			continue;
 
 		if (entity->GetClassID() != ETFClassID::CTFGrenadePipebombProjectile)
@@ -50,54 +51,67 @@ static sticky_list get_stickies(const entity_list& entities, CTFWeaponBase* weap
 	return projectiles;
 }
 
-static bool is_valid_target(CBaseEntity* entity, CTFPlayer* local)
+// Source (CTFPipebombLauncher::DetonateRemotePipebombs): ein Sticky lässt sich erst zünden,
+// wenn curtime - m_flCreationTime >= GetLiveTime() (tf_grenadelauncher_livetime * sticky_arm_time)
+static bool is_armed(CTFGrenadePipebombProjectile* sticky, CTFWeaponBase* weapon, float curtime)
 {
-	return entity && !entity->IsDormant() && (entity->IsPlayer() || entity->IsBuilding()) && (entity->m_iTeamNum() != local->m_iTeamNum());
+	static ConVar* tf_grenadelauncher_livetime = interfaces::Cvar->FindVar("tf_grenadelauncher_livetime");
+
+	float live_time = tf_grenadelauncher_livetime ? tf_grenadelauncher_livetime->GetFloat() : 0.8f;
+	live_time = AttributeHookValue(live_time, "sticky_arm_time", weapon, nullptr, true);
+
+	return curtime - sticky->m_flCreationTime() >= live_time;
 }
 
-static void run_stickybomb_launcher(CUserCmd* cmd, CTFPlayer* local, CTFWeaponBase* weapon, const int local_team, const sticky_list& stickies)
+static bool is_valid_target(CBaseEntity* entity, CTFPlayer* local)
+{
+	return entity && !entity->IsDormant() && entity->IsAlive() && (entity->IsPlayer() || entity->IsBuilding()) && (entity->m_iTeamNum() != local->m_iTeamNum());
+}
+
+static void run_stickybomb_launcher(CUserCmd* cmd, CTFPlayer* local, CTFWeaponBase* weapon, const sticky_list& stickies)
 {
 	constexpr int SCOTTISH_RESISTANCE_INDEX = 130;
 
-	const int& def_index = weapon->m_iItemDefinitionIndex();
+	const int def_index = weapon->m_iItemDefinitionIndex();
 	const bool is_scottish = def_index == SCOTTISH_RESISTANCE_INDEX;
+
+	const float curtime = TICKS_TO_TIME(local->GetTickBase());
 
 	for (const auto& sticky : stickies)
 	{
-		if (!sticky || !sticky->CanExplode())
+		if (!sticky)
 			return; // everything after this is nullptr
+
+		if (!is_armed(sticky, weapon, curtime))
+			continue; // noch nicht scharf, andere können es schon sein
 
 		CBaseEntity* list[64] = {nullptr};
 		CFlaggedEntitiesEnum entities {list, 64, 0};
 
-		const Vec3& origin = sticky->GetAbsOrigin();
+		const Vec3 origin = sticky->GetAbsOrigin();
 		const float damage_radius = sticky->GetDamageRadius();
-		
+
 		// let the engine cook
 		interfaces::partition->EnumerateElementsInSphere(PARTITION_CLIENT_NON_STATIC_EDICTS, origin, damage_radius, false, &entities);
 
 		const int count = entities.GetCount();
 
-		if (count <= 0)
-			continue;
-
 		for (int i = 0; i < count; i++)
 		{
 			CBaseEntity* entity = list[i];
 
-			if (!is_valid_target(entity, local))
+			if (entity == local || !is_valid_target(entity, local))
 				continue;
 
-			if (entity == local)
-				continue;
-
+			// Radius-Schaden braucht eine freie Linie zur Körpermitte (nicht zu den Füßen,
+			// die liegen oft hinter der Bodenkante)
 			CGameTrace trace;
 			CTraceFilterHitscan filter;
 			filter.pSkip = sticky;
 
-			helper::engine::Trace(origin, entity->GetAbsOrigin(), MASK_SHOT_HULL, &filter, &trace);
+			helper::engine::Trace(origin, entity->GetCenter(), MASK_SHOT_HULL, &filter, &trace);
 
-			if (!trace.DidHit() || !trace.m_pEnt || trace.m_pEnt->GetIndex() != entity->GetIndex())
+			if (trace.fraction < 1.0f && trace.m_pEnt != entity)
 				continue;
 
 			cmd->buttons |= IN_ATTACK2;
@@ -119,19 +133,9 @@ void AutoDetonate::Run(CUserCmd* cmd, CTFPlayer* local)
 	if (!pipebomb || pipebomb->m_iPipebombCount() <= 0)
 		return;
 
-	#if 0
-	const auto& entities = features::entities.GetEntities();
-	auto stickies = get_stickies(entities, pipebomb);
-
-	// wtf
-	if (stickies.empty())
-	{
-		features::logs.Error("Couldn't find stickies");
+	auto stickies = get_stickies(pipebomb);
+	if (stickies[0] == nullptr)
 		return;
-	}
 
-	const int local_team = local->m_iTeamNum();
-
-	run_stickybomb_launcher(cmd, local, pipebomb, local_team, stickies);
-	#endif
+	run_stickybomb_launcher(cmd, local, pipebomb, stickies);
 }

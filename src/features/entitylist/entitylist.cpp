@@ -21,6 +21,17 @@ static size_t s_nTeammateCount = 0;
 static CTFPlayer* s_arrEnemies[MAX_PLAYERS] = {};
 static size_t s_nEnemyCount = 0;
 
+constexpr size_t MAX_OTHERS = 512;
+
+static CBaseEntity* s_arrBuildings[MAX_OTHERS] = {};
+static size_t s_nBuildingCount = 0;
+
+static CBaseEntity* s_arrProjectiles[MAX_OTHERS] = {};
+static size_t s_nProjectileCount = 0;
+
+static CBaseEntity* s_arrPickups[MAX_OTHERS] = {};
+static size_t s_nPickupCount = 0;
+
 static void ResetLocalPlayer()
 {
 	CEntities::pLocalPlayer = nullptr;
@@ -107,10 +118,71 @@ CTFPlayer** CEntities::GetTeammates(int* pCount)
 	return s_arrTeammates;
 }
 
+CBaseEntity** CEntities::GetBuildings(int* pCount)
+{
+	if ( pCount )
+		*pCount = s_nBuildingCount;
+
+	return s_arrBuildings;
+}
+
+CBaseEntity** CEntities::GetProjectiles(int* pCount)
+{
+	if ( pCount )
+		*pCount = s_nProjectileCount;
+
+	return s_arrProjectiles;
+}
+
+CBaseEntity** CEntities::GetPickups(int* pCount)
+{
+	if ( pCount )
+		*pCount = s_nPickupCount;
+
+	return s_arrPickups;
+}
+
+void CEntities::UpdateOthers()
+{
+	s_nBuildingCount = 0;
+	s_nProjectileCount = 0;
+	s_nPickupCount = 0;
+
+	const int nMaxClients = interfaces::Engine->GetMaxClients();
+	const int nHighest = interfaces::EntityList->GetHighestEntityIndex();
+
+	for (int i = nMaxClients + 1; i <= nHighest; i++)
+	{
+		IClientEntity* pClient = interfaces::EntityList->GetClientEntity(i);
+		if ( !pClient || pClient->IsDormant() )
+			continue;
+
+		CBaseEntity* pEntity = reinterpret_cast<CBaseEntity*>(pClient);
+
+		if ( pEntity->IsBuilding() )
+		{
+			if ( pEntity->IsAlive() && s_nBuildingCount < MAX_OTHERS )
+				s_arrBuildings[s_nBuildingCount++] = pEntity;
+		}
+		else if ( pEntity->IsProjectile() )
+		{
+			if ( s_nProjectileCount < MAX_OTHERS )
+				s_arrProjectiles[s_nProjectileCount++] = pEntity;
+		}
+		else if ( pEntity->GetClassID() == ETFClassID::CBaseAnimating )
+		{
+			CBaseAnimating* pAnimating = reinterpret_cast<CBaseAnimating*>(pEntity);
+			if ( (pAnimating->IsMedkit() || pAnimating->IsAmmoPack()) && s_nPickupCount < MAX_OTHERS )
+				s_arrPickups[s_nPickupCount++] = pEntity;
+		}
+	}
+}
+
 void CEntities::Update()
 {
 	UpdateLocalPlayer();
 	UpdatePlayers();
+	UpdateOthers();
 }
 
 void CEntities::UpdatePlayerResource()
@@ -155,6 +227,9 @@ void CEntities::OnGameDisconnect()
 	s_nPlayerCount = 0;
 	s_nTeammateCount = 0;
 	s_nEnemyCount = 0;
+	s_nBuildingCount = 0;
+	s_nProjectileCount = 0;
+	s_nPickupCount = 0;
 
 	ResetLocalPlayer();
 

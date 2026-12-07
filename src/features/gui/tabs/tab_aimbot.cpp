@@ -61,6 +61,7 @@ static void DrawLeftColumn()
 
 	ImGui::TextUnformatted("Toggles");
 	ImGui::Checkbox("Autoshoot", &config::aimbot::autoshoot.Get());
+	ImGui::Checkbox("Target Buildings", &config::aimbot::buildings.Get());
 	ImGui::Checkbox("ViewModel Aim", &config::aimbot::viewmodel_aim.Get());
 	ImGui::Checkbox("Wait For Charge", &config::aimbot::wait_for_charge.Get());
 	ImGui::Checkbox("Hold Minigun Spin", &config::aimbot::hold_minigun_spin.Get());

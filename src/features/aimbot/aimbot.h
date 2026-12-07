@@ -31,6 +31,7 @@ BEGIN_CONFIG(aimbot)
 	ADD_CONFIG(smoothness, "aimbot smoothness", 0.0f)
 	ADD_CONFIG(autoshoot, "aimbot autoshoot", false)
 	ADD_CONFIG(wait_for_charge, "aimbot wait for charge", false)
+	ADD_CONFIG(buildings, "aimbot target buildings", false)
 
 	// METHODS
 	ADD_CONFIG(hitscan_method, "aimbot hitscan method", 0)

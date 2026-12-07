@@ -94,12 +94,28 @@ void Radar::DrawContents()
 
 	int iconSize = config::radar::icon_size.Get();
 
+	std::vector<CBaseEntity*> entries;
+
 	int nPlayerCount = 0;
 	auto players = CEntities::GetPlayers(&nPlayerCount);
+	entries.assign(players, players + nPlayerCount);
 
-	for (int i = 0; i < nPlayerCount; i++)
+	if (config::radar::buildings.Get())
 	{
-		CBaseEntity* entry = players[i];
+		int nCount = 0;
+		auto list = CEntities::GetBuildings(&nCount);
+		entries.insert(entries.end(), list, list + nCount);
+	}
+
+	if (config::radar::projectiles.Get())
+	{
+		int nCount = 0;
+		auto list = CEntities::GetProjectiles(&nCount);
+		entries.insert(entries.end(), list, list + nCount);
+	}
+
+	for (CBaseEntity* entry : entries)
+	{
 
 		if (entry == nullptr)
 			continue;
@@ -118,8 +134,6 @@ void Radar::DrawContents()
 		    (!config::radar::players.Get() || !static_cast<CTFPlayer *>(entry)->IsAlive()))
 			continue;
 
-		//if (entry.flags & EntityFlags::IsProjectile && !config::radar::projectiles.Get())
-			//continue;
 
 		Vec2 p	    = WorldToRadar(localPos, entry->GetAbsOrigin(), viewYaw);
 		Color color = ESP_Utils::GetEntityColor(entry);

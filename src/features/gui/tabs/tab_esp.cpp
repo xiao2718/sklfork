@@ -209,11 +209,15 @@ void DrawESPTab()
                 ImGui::SliderInt("Blur##Glow", &config::glow::blur.Get(), 0, 10);
                 ImGui::Checkbox("Highlight Weapon##Glow", &config::glow::weapon.Get());
                 ImGui::Checkbox("Visible Only##Glow", &config::glow::visible_only.Get());
+                ImGui::Checkbox("Buildings##Glow", &config::glow::buildings.Get());
+                ImGui::Checkbox("Health Packs##Glow", &config::glow::healthpack.Get());
+                ImGui::Checkbox("Ammo Packs##Glow", &config::glow::ammopack.Get());
 
                 ImGui::Separator();
 
                 ImGui::TextUnformatted("Chams");
                 ImGui::Checkbox("Enabled##Chams", &config::chams::enabled.Get());
+                ImGui::Checkbox("Buildings##Chams", &config::chams::buildings.Get());
 
                 // Row 2
                 ImGui::TableNextRow();

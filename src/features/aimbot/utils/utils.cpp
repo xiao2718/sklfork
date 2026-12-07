@@ -182,6 +182,28 @@ namespace AimbotUtils
 			vecEntities.emplace_back(pPlayer);
 		}
 
+		// Gebäude (Sentries, Dispenser, Teleporter) mit derselben Team-Logik
+		int nBuildingCount = 0;
+		CBaseEntity** vecBuildings = config::aimbot::buildings.Get() ? CEntities::GetBuildings(&nBuildingCount) : nullptr;
+		const TeamMode teamMode = static_cast<TeamMode>(config::aimbot::team_selected.Get());
+
+		for (int i = 0; i < nBuildingCount; i++)
+		{
+			CBaseEntity* pBuilding = vecBuildings[i];
+			if (!IsValidEntity(pBuilding))
+				continue;
+
+			const int teamNum = pBuilding->m_iTeamNum();
+
+			if ((!bCanHitTeammates || teamMode == TeamMode::ONLYENEMY) && teamNum == localTeam)
+				continue;
+
+			if (bCanHitTeammates && teamMode == TeamMode::ONLYTEAMMATE && teamNum != localTeam)
+				continue;
+
+			vecEntities.emplace_back(pBuilding);
+		}
+
 		return vecEntities;
 	}
 }; // namespace AimbotUtils
