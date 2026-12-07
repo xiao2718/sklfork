@@ -1,5 +1,6 @@
 #include "projectile.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "../../../sdk/imgui_utils/imgui_utils.h"
@@ -131,24 +132,41 @@ bool CAimbotProjectile::CheckTrajectory(CBaseEntity *pTarget, const Vector vecSt
 	float flDt	= interfaces::GlobalVars->interval_per_tick;
 	float flMaxTime = config::aimbot::max_sim_time.Get();
 
+	// so nah am Zielpunkt zählt ein Treffer als Treffer (Rakete in den Boden neben den Füßen = Splash)
+	constexpr float flHitTolerance = 16.0f;
+
 	while (flClock < flMaxTime)
 	{
-		Vector prevPos = vecPos;
+		const Vector prevPos = vecPos;
 
 		vecVelocity.z -= flGravity * flDt;
-		vecPos += vecVelocity * flDt;
+		Vector nextPos = prevPos + vecVelocity * flDt;
 
-		helper::engine::TraceHull(prevPos, vecPos, vecMins, vecMaxs, MASK_SOLID, &filter, &trace);
+		// Passiert dieser Schritt den Zielpunkt, nur bis zum nächsten Punkt am Ziel tracen.
+		// Sonst schießt der letzte (bis zu ~16 u lange) Schritt über das Ziel hinaus in den
+		// Boden und die Bahn gilt fälschlich als blockiert -> Ziel flackert weg.
+		const bool bPasses = (vecTargetPos - nextPos).Dot(vecVelocity) < 0.0f;
+		if (bPasses)
+		{
+			const Vector vecStep = nextPos - prevPos;
+			const float flLenSqr = vecStep.Dot(vecStep);
+			if (flLenSqr > 0.0f)
+			{
+				const float t = std::clamp((vecTargetPos - prevPos).Dot(vecStep) / flLenSqr, 0.0f, 1.0f);
+				nextPos = prevPos + vecStep * t;
+			}
+		}
+
+		helper::engine::TraceHull(prevPos, nextPos, vecMins, vecMaxs, MASK_SOLID, &filter, &trace);
 
 		if (trace.fraction < 1.0f)
-			return false;
+			return trace.endpos.DistTo(vecTargetPos) <= flHitTolerance;
 
-		flClock += flDt;
-
-		// check if we have passed the target pos
-		Vector vecToTarget = vecTargetPos - vecPos;
-		if (vecToTarget.Dot(vecVelocity) < 0.0f)
+		if (bPasses)
 			break;
+
+		vecPos = nextPos;
+		flClock += flDt;
 	}
 
 	return true;
