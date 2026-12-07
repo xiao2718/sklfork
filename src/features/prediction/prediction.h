@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <deque>
 #include <unordered_map>
 #include <vector>
@@ -33,6 +35,8 @@ class CPrediction
 	void EndPrediction();
 
 	bool Simulate(std::vector<Vector> &path);
+	// bricht ab, sobald shouldStop(tick, pos) true liefert (spart die restlichen Ticks)
+	bool Simulate(std::vector<Vector> &path, const std::function<bool(size_t, const Vector &)> &shouldStop);
 
 	// in FRAME_NET_UPDATE_END: merkt sich die letzten Netzwerk-Positionen jedes Spielers
 	void StoreHistory();

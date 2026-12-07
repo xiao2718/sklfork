@@ -835,6 +835,11 @@ void CPrediction::AirMove(void)
 
 bool CPrediction::Simulate(std::vector<Vector> &path)
 {
+	return Simulate(path, nullptr);
+}
+
+bool CPrediction::Simulate(std::vector<Vector> &path, const std::function<bool(size_t, const Vector &)> &shouldStop)
+{
 	if (!m_bIsStarted)
 	{
 		features::logs.Error("[CPrediction::Simulate] Tried simulating while "
@@ -845,6 +850,8 @@ bool CPrediction::Simulate(std::vector<Vector> &path)
 	float flClock = 0.0f;
 
 	path.emplace_back(m_vecAbsOrigin);
+	if (shouldStop && shouldStop(path.size() - 1, m_vecAbsOrigin))
+		return true;
 
 	const float flYawSin = std::sin(DEG2RAD(m_flYawRate));
 	const float flYawCos = std::cos(DEG2RAD(m_flYawRate));
@@ -890,6 +897,9 @@ bool CPrediction::Simulate(std::vector<Vector> &path)
 
 		path.emplace_back(m_vecAbsOrigin);
 		flClock += m_flTickInterval;
+
+		if (shouldStop && shouldStop(path.size() - 1, m_vecAbsOrigin))
+			break;
 	}
 
 	return true;

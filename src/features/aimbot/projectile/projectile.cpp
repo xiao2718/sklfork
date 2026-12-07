@@ -279,6 +279,10 @@ void CAimbotProjectile::FindTarget(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
 	const float flDelay = Backtrack::GetLatency() + TICKS_TO_TIME(1);
 	const float flInterval = interfaces::GlobalVars->interval_per_tick;
 
+	// Spielersimulation ist teuer (mehrere Hull-Traces pro Tick): nur die besten Ziele simulieren
+	constexpr int MAX_SIMULATED_TARGETS = 3;
+	int nSimulated = 0;
+
 	for (const auto &target : vTargets)
 	{
 		if (target.entity == nullptr)
@@ -291,52 +295,64 @@ void CAimbotProjectile::FindTarget(CTFPlayer *pLocal, CTFWeaponBase *pWeapon)
 		std::vector<Vector> vPath;
 		float flZOffset = 0.0f;
 
-		if (target.entity->IsPlayer())
-		{
-			CTFPlayer *pPlayer = static_cast<CTFPlayer *>(target.entity);
-			const float flSimTime = flMaxSimTime + flDelay + flPrimeTime;
-
-			vPath.reserve(TIME_TO_TICKS(flSimTime) + 2);
-
-			features::prediction.BeginPrediction(pPlayer, flSimTime);
-			const bool bSimulated = features::prediction.Simulate(vPath);
-			features::prediction.EndPrediction();
-
-			if (!bSimulated || vPath.empty())
-				continue;
-
-			flZOffset = GetInitialZOffset(pWeapon, pPlayer->m_vecMaxs());
-		}
-		else
-		{
-			vPath.emplace_back(target.center);
-		}
-
 		// frühester Tick, an dem das Projektil gleichzeitig mit dem Ziel ankommt
 		// (statt die Flugzeit einmal aus der aktuellen Entfernung zu schätzen)
 		int iHitTick = -1;
 		float flFlightTime = 0.0f;
 
-		for (size_t i = 0; i < vPath.size(); i++)
+		auto CheckTick = [&](size_t i, const Vector &vecOrigin) -> bool
 		{
-			Vector vecPos = vPath[i];
+			Vector vecPos = vecOrigin;
 			vecPos.z += flZOffset;
 
 			float flTime = 0.0f;
 			if (!GetFlightTime(vecEyePos, vecPos, prjInfo.speed, flGravity, flTime))
-				continue;
+				return false;
 
 			if (flTime > flMaxSimTime)
-				continue;
+				return false;
 
 			const float flTargetTime = static_cast<float>(i) * flInterval;
-
-			// stehende Ziele (nur ein Punkt) sind immer erreichbar
-			if (vPath.size() == 1 || flTime + flPrimeTime + flDelay <= flTargetTime + flInterval * 0.5f)
+			if (flTime + flPrimeTime + flDelay <= flTargetTime + flInterval * 0.5f)
 			{
 				iHitTick     = static_cast<int>(i);
 				flFlightTime = flTime;
+				return true;
+			}
+
+			return false;
+		};
+
+		if (target.entity->IsPlayer())
+		{
+			if (nSimulated >= MAX_SIMULATED_TARGETS)
 				break;
+			nSimulated++;
+
+			CTFPlayer *pPlayer = static_cast<CTFPlayer *>(target.entity);
+			const float flSimTime = flMaxSimTime + flDelay + flPrimeTime;
+
+			flZOffset = GetInitialZOffset(pWeapon, pPlayer->m_vecMaxs());
+			vPath.reserve(TIME_TO_TICKS(flSimTime) + 2);
+
+			// Treffer-Check direkt pro Tick: die Simulation endet beim ersten erreichbaren Tick
+			features::prediction.BeginPrediction(pPlayer, flSimTime);
+			const bool bSimulated = features::prediction.Simulate(vPath, CheckTick);
+			features::prediction.EndPrediction();
+
+			if (!bSimulated || vPath.empty())
+				continue;
+		}
+		else
+		{
+			// stehende Ziele (Gebäude) sind immer erreichbar, wenn die Flugzeit passt
+			vPath.emplace_back(target.center);
+
+			float flTime = 0.0f;
+			if (GetFlightTime(vecEyePos, target.center, prjInfo.speed, flGravity, flTime) && flTime <= flMaxSimTime)
+			{
+				iHitTick     = 0;
+				flFlightTime = flTime;
 			}
 		}
 
